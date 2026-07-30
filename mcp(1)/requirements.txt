@@ -1,0 +1,4 @@
+mcp>=1.0.0
+pyserial>=3.5
+python-dotenv>=1.0.0
+esptool>=4.0

@@ -1,0 +1,8 @@
+2026-07-31 01:09:44 [WARNING] utils.command_utils | Command failed (rc=1) in 16ms: (no stderr)
+2026-07-31 01:09:44 [ERROR  ] utils.command_utils | Command not found: nonexistent_command_xyz_123
+2026-07-31 01:12:44 [WARNING] utils.command_utils | Command failed (rc=1) in 32ms: (no stderr)
+2026-07-31 01:12:44 [ERROR  ] utils.command_utils | Command not found: nonexistent_command_xyz_123
+2026-07-31 01:39:17 [WARNING] utils.command_utils | Command failed (rc=1) in 32ms: (no stderr)
+2026-07-31 01:39:17 [ERROR  ] utils.command_utils | Command not found: nonexistent_command_xyz_123
+2026-07-31 01:39:41 [WARNING] utils.command_utils | Command failed (rc=1) in 15ms: (no stderr)
+2026-07-31 01:39:41 [ERROR  ] utils.command_utils | Command not found: nonexistent_command_xyz_123
