@@ -35,6 +35,7 @@ print(f"八度: C{piano.octave} | KEY2=切八度 | KEY1=录制 | BOOT=播放")
 
 # ── 主循环 ──
 last_note = None
+last_logged_note = None
 
 while True:
     buttons.update()
@@ -118,10 +119,16 @@ while True:
             else:
                 last_note = None
 
-    # ━━━ 统一蜂鸣器 + LED ━━━
+    # ━━━ 统一蜂鸣器 + LED + 日志 ━━━
     if sound_gpio is not None:
-        buzzer.play(piano.get_freq(GPIO_NOTE_MAP[sound_gpio]))
+        note_idx = GPIO_NOTE_MAP[sound_gpio]
+        freq = piano.get_freq(note_idx)
+        buzzer.play(freq)
         leds.note_on()
+        if sound_gpio != last_logged_note:
+            print(f"♪ {piano.get_name(note_idx)} (GPIO{sound_gpio} {freq}Hz C{piano.octave})")
+            last_logged_note = sound_gpio
     else:
         buzzer.stop()
         leds.note_off()
+        last_logged_note = None

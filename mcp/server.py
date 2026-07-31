@@ -64,16 +64,19 @@ def _read_lines(ser, max_lines=100, timeout=5.0):
     return "\n".join(lines)
 
 def _rts_reset():
-    """Hard-reset ESP32 using esptool's own HardReset class.
+    """Hard-reset ESP32 to normal boot (GPIO0=HIGH, boots from flash).
 
-    esptool's internal implementation has been verified to work on
-    this board (CP2102N with auto-download circuit). It handles
-    DTR/RTS timing and flow-control quirks correctly.
+    Sequence verified on CP2102N auto-download circuit:
+    - DTR controls GPIO0: DTR=False → GPIO0=HIGH (normal boot)
+    - RTS controls EN:    RTS=True → EN=LOW (reset), RTS=False → released
     """
     try:
-        from esptool.reset import HardReset
         s = serial.Serial(port=PORT, baudrate=BAUD, timeout=1.0)
-        HardReset(s)()
+        s.dtr = False   # GPIO0 = HIGH → boot from flash
+        s.rts = True    # EN = LOW → chip enters reset
+        time.sleep(0.12)
+        s.rts = False   # EN = HIGH → chip boots from flash!
+        time.sleep(0.10)
         s.close()
         return True
     except Exception:
