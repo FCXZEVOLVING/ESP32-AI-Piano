@@ -28,10 +28,11 @@ class Recorder:
     def is_recording(self):
         return self._recording
 
+
     def start_record(self):
         self._events.clear()
-        self._rec_start = time.ticks_ms()
         self._recording = True
+        self._rec_start = time.ticks_ms()
 
     def stop_record(self):
         self._recording = False

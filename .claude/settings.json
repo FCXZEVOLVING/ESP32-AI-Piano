@@ -1,0 +1,8 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(python -m mpremote connect COM3 exec ' *)",
+      "Bash(python -m mpremote connect COM3 fs cp d:/Github/ESP32-AI-Piano/main1/recorder.py :/recorder.py)"
+    ]
+  }
+}

@@ -5,14 +5,15 @@ Single file, 6 tools, no complex module hierarchy.
 
 Tools:
   send_and_receive  — Send code to ESP32 REPL, read response
-  upload_file       — Upload a local file to ESP32 filesystem
+  send_and_expect   — Send code + verify expected output (active testing)
+  upload_file       — Upload a local file to ESP32 filesystem (mpremote)
   reset_esp32       — Hard-reset via RTS (no physical button)
   read_serial       — Read recent serial output
-  monitor_serial    — Monitor serial with keyword alerting
+  monitor_serial    — Monitor serial with keyword alerting + stop_pattern
   diagnose_errors   — Analyze log text for common ESP32 failures
 """
 
-import sys, os, time, json, re, base64, asyncio
+import sys, os, time, json, re
 from pathlib import Path
 from dotenv import load_dotenv
 
@@ -111,21 +112,37 @@ def send_and_receive(code: str, wait_ms: int = 500) -> str:
         return "ERROR: code parameter is required."
 
     try:
-        ser = _open_ser(timeout=0.3)
+        ser = _open_ser(timeout=0.05)
         try:
-            # Step 0: Send Ctrl-C to interrupt any running program,
-            # then Enter to wake up REPL and get a fresh >>> prompt
-            ser.write(b"\r\x03\r\n")
-            ser.flush()
-            time.sleep(0.3)
+            # Step 0: Flush any stale data in the input buffer first
+            ser.reset_input_buffer()
 
-            # Step 1: Send the actual code
+            # Step 1: Ctrl-C to interrupt running program
+            ser.write(b"\r\x03")
+            ser.flush()
+            time.sleep(0.2)
+
+            # Step 2: Enter to wake REPL, then drain until we see >>>
+            ser.write(b"\r\n")
+            ser.flush()
+            # Drain all output until REPL prompt appears (or timeout)
+            drain_start = time.monotonic()
+            drained = b""
+            while (time.monotonic() - drain_start) < 2.0:
+                chunk = ser.read(ser.in_waiting or 1)
+                if chunk:
+                    drained += chunk
+                    if b">>>" in drained:
+                        break
+                time.sleep(0.02)
+
+            # Step 3: Send the actual code
             payload = code.rstrip() + "\r\n"
             ser.write(payload.encode("utf-8", errors="replace"))
             ser.flush()
-            # Step 2: Wait for ESP32 to process
+            # Step 4: Wait for ESP32 to process
             time.sleep(wait_ms / 1000.0)
-            # Step 3: Read response
+            # Step 5: Read response (skip the echoed command + >>>)
             resp = _read_lines(ser, max_lines=80, timeout=4.0)
         finally:
             ser.close()
@@ -136,61 +153,131 @@ def send_and_receive(code: str, wait_ms: int = 500) -> str:
 
 
 @mcp.tool()
-def upload_file(local_path: str, esp_path: str = "") -> str:
+def send_and_expect(code: str, expected_pattern: str, wait_ms: int = 500) -> str:
     """
-    Upload a local file to the ESP32's internal filesystem.
+    Send code to ESP32 and verify the response contains expected text.
 
-    Reads the file from the project, base64-encodes it to avoid
-    quoting issues, and sends it to the ESP32 REPL to decode and write.
-    Works with any file type (.py, .json, .html, etc.).
+    Like send_and_receive, but with built-in pass/fail validation.
+    If `expected_pattern` (regex) is found in the response, returns OK.
+    If NOT found, returns FAIL — which triggers AI to diagnose and fix.
+
+    Use this for active verification. Examples:
+
+      # Verify a frequency calculation is correct
+      send_and_expect("print(piano.get_freq(1))", "294")
+
+      # Verify LED state after command
+      send_and_expect("print(leds.green.is_on)", "True")
+
+      # Check that a button reads correctly
+      send_and_expect("import machine; print(machine.Pin(34).value())", "1")
 
     Args:
-        local_path: Path to the local file, relative to project root.
-        esp_path: Target path on ESP32. Defaults to same filename (e.g. 'main.py').
+        code: Python code to send to ESP32 REPL.
+        expected_pattern: Regex pattern that should appear in response.
+        wait_ms: Milliseconds to wait before reading (default 500).
 
     Returns:
-        Upload result and any ESP32 output.
+        "OK: ..." if pattern found, "FAIL: ..." if not.
     """
-    # Resolve local file
-    f = Path(local_path)
-    if not f.is_absolute():
-        f = PROJECT / local_path
-    if not f.exists():
-        return f"ERROR: File not found: {f}"
+    if not code:
+        return "ERROR: code parameter is required."
+    if not expected_pattern:
+        return "ERROR: expected_pattern parameter is required."
 
-    target = esp_path if esp_path else f"/{f.name}"
-
+    # Reuse the same REPL interaction logic as send_and_receive
     try:
-        content = f.read_bytes()
-        b64 = base64.b64encode(content).decode("ascii")
-        size_kb = len(content) / 1024
-
-        # Build the write command using base64 to avoid all quoting issues
-        cmd = (
-            f"import ubinascii\r\n"
-            f"with open('{target}', 'wb') as f:\r\n"
-            f"    f.write(ubinascii.a2b_base64('{b64}'))\r\n"
-            f"print('OK {len(content)} bytes -> {target}')\r\n"
-        )
-    except Exception as e:
-        return f"ERROR reading file: {e}"
-
-    try:
-        ser = _open_ser(timeout=0.3)
+        ser = _open_ser(timeout=0.05)
         try:
-            ser.write(cmd.encode("utf-8", errors="replace"))
-            ser.flush()
-            time.sleep(1.5)  # Wait for ESP32 to process the write
-            resp = _read_lines(ser, max_lines=20, timeout=4.0)
+            ser.reset_input_buffer()
+            ser.write(b"\r\x03"); ser.flush(); time.sleep(0.2)
+            ser.write(b"\r\n"); ser.flush()
+            # Drain to >>>
+            drain_start = time.monotonic()
+            drained = b""
+            while (time.monotonic() - drain_start) < 2.0:
+                chunk = ser.read(ser.in_waiting or 1)
+                if chunk:
+                    drained += chunk
+                    if b">>>" in drained:
+                        break
+                time.sleep(0.02)
+            # Send
+            payload = code.rstrip() + "\r\n"
+            ser.write(payload.encode("utf-8", errors="replace")); ser.flush()
+            time.sleep(wait_ms / 1000.0)
+            resp = _read_lines(ser, max_lines=80, timeout=4.0)
         finally:
             ser.close()
     except Exception as e:
         return json.dumps({"error": str(e), "available_ports": _find_port()})
 
-    return (
-        f"Upload: {f.name} ({size_kb:.1f}KB) -> {target}\n"
-        f"ESP32 response:\n{resp if resp else '(no response)'}"
-    )
+    # Validate
+    try:
+        found = bool(re.search(expected_pattern, resp, re.IGNORECASE))
+    except re.error:
+        found = expected_pattern.lower() in resp.lower()
+
+    if found:
+        return f"OK: found '{expected_pattern}'\nResponse:\n{resp}"
+    else:
+        return (
+            f"FAIL: expected '{expected_pattern}' but not found\n"
+            f"Sent: {code[:200]}\n"
+            f"Response:\n{resp if resp else '(no response)'}"
+        )
+
+
+@mcp.tool()
+def upload_file(local_path: str, esp_path: str = "") -> str:
+    """
+    Upload a local file to the ESP32's internal filesystem.
+
+    Uses mpremote (MicroPython remote tool) for reliable transfer.
+    Works with any file type (.py, .json, .html, etc.).
+
+    Args:
+        local_path: Path to the local file, relative to PROJECT_PATH
+                    or absolute. E.g. 'main1/main.py' or 'D:/.../main.py'.
+        esp_path: Target filename on ESP32. Defaults to same filename.
+
+    Returns:
+        Upload result: success with file size, or error detail.
+    """
+    import subprocess
+
+    # Resolve local file
+    f = Path(local_path)
+    if not f.is_absolute():
+        f = PROJECT / local_path
+    if not f.exists():
+        # Try searching common source dirs
+        for d in [PROJECT, PROJECT / "main1", PROJECT / "src"]:
+            cand = d / Path(local_path).name
+            if cand.exists():
+                f = cand
+                break
+        else:
+            return f"ERROR: File not found: {f}\nLooked in: {PROJECT}, {PROJECT}/main1/"
+
+    target = esp_path if esp_path else f"/{f.name}"
+    size_kb = f.stat().st_size / 1024
+
+    # Use mpremote for reliable upload (handles raw REPL properly)
+    for attempt in range(3):
+        r = subprocess.run(
+            ["python", "-m", "mpremote", "connect", PORT, "fs", "cp",
+             str(f), f":{target}"],
+            capture_output=True, text=True, timeout=15
+        )
+        if r.returncode == 0:
+            return f"Upload OK: {f.name} ({size_kb:.1f}KB) -> {target}"
+        if "failed to access" in r.stderr:
+            time.sleep(2)  # Port busy, wait and retry
+            continue
+        return f"Upload FAILED:\n{r.stderr}\n{r.stdout}"
+
+    return f"Upload FAILED after 3 attempts: port {PORT} busy. Retry later."
 
 
 @mcp.tool()
@@ -257,33 +344,66 @@ def read_serial(timeout: int = 5) -> str:
 
 
 @mcp.tool()
-def monitor_serial(duration: int = 15, keywords: str = "") -> str:
+def monitor_serial(duration: int = 15, keywords: str = "",
+                   stop_pattern: str = "") -> str:
     """
-    Continuously monitor ESP32 serial output for a period of time.
+    Continuously monitor ESP32 serial output, with optional early-stop.
 
-    Reads all output for `duration` seconds. Lines containing
-    `keywords` (comma-separated, e.g. 'panic,error,exception')
-    are flagged in the report. If no keywords provided, defaults
-    to detecting common error terms.
+    Reads serial output until `duration` seconds elapses OR a line
+    matches `stop_pattern` (regex), whichever comes first.
+    Set `duration=0` to monitor indefinitely (until stop_pattern matches).
+
+    Lines containing `keywords` are flagged in the report header.
+    If `keywords` is empty, defaults to common error terms (panic,
+    error, exception, traceback, etc.) — so crashes are auto-flagged.
+
+    Typical use:
+      monitor_serial(duration=0, stop_pattern="录制停止")
+      → watches forever, returns immediately when "录制停止" appears.
+
+      monitor_serial(duration=30)
+      → watches 30s, flags any errors. AI checks flagged lines to
+        decide if it should fix+reset+resume monitoring.
 
     Args:
-        duration: How many seconds to monitor (default 15, max 120).
-        keywords: Comma-separated error keywords to flag.
+        duration: Max seconds to monitor. 0 = indefinite (until stop_pattern).
+                  Default 15, max 600 when > 0.
+        keywords: Comma-separated keywords to flag in report header.
+        stop_pattern: Regex pattern. When any line matches, monitoring
+                      stops immediately. Required when duration=0.
 
     Returns:
-        Full output text with flagged lines at the top.
+        Full output with flagged alerts at top, and stop reason
+        ("timeout" or "pattern:<stop_pattern>").
     """
-    duration = max(1, min(duration, 120))
+    if duration < 0:
+        duration = 0
+    if duration > 0:
+        duration = min(duration, 600)
     kw = [k.strip().lower() for k in keywords.split(",") if k.strip()] if keywords else \
          ["panic", "error", "exception", "assert", "watchdog", "guru", "traceback"]
+
+    stop_re = None
+    if stop_pattern:
+        try:
+            stop_re = re.compile(stop_pattern, re.IGNORECASE)
+        except re.error as e:
+            return json.dumps({"error": f"Invalid stop_pattern regex: {e}"})
+
+    if duration == 0 and stop_re is None:
+        return json.dumps({
+            "error": "duration=0 requires a stop_pattern to avoid infinite loop."
+        })
+
+    all_lines = []
+    flagged = []
+    stop_reason = "timeout"
+    start = time.monotonic()
 
     try:
         ser = _open_ser(timeout=0.2)
         try:
-            all_lines = []
-            flagged = []
-            start = time.monotonic()
-            while (time.monotonic() - start) < duration:
+            while duration == 0 or (time.monotonic() - start) < duration:
                 try:
                     raw = ser.readline()
                     if raw:
@@ -295,6 +415,10 @@ def monitor_serial(duration: int = 15, keywords: str = "") -> str:
                                 if k in low:
                                     flagged.append(f"  [{k.upper()}] {line[:200]}")
                                     break
+                            # Check stop pattern
+                            if stop_re and stop_re.search(line):
+                                stop_reason = f"pattern:{stop_pattern}"
+                                break
                 except (serial.SerialException, UnicodeDecodeError):
                     continue
         finally:
@@ -302,7 +426,8 @@ def monitor_serial(duration: int = 15, keywords: str = "") -> str:
     except Exception as e:
         return json.dumps({"error": str(e)})
 
-    out = [f"=== Monitor {PORT} ({duration}s, {len(all_lines)} lines) ==="]
+    elapsed = time.monotonic() - start
+    out = [f"=== Monitor {PORT} (stopped after {elapsed:.1f}s, {len(all_lines)} lines, reason={stop_reason}) ==="]
     if flagged:
         out.append(f"--- {len(flagged)} ALERTS ---")
         out.extend(flagged[:30])
@@ -405,6 +530,6 @@ def diagnose_errors(log_text: str) -> str:
 if __name__ == "__main__":
     print(f"ESP32-Tools MCP Server starting...", file=sys.stderr)
     print(f"  Port: {PORT}  |  Baud: {BAUD}  |  Project: {PROJECT}", file=sys.stderr)
-    print(f"  Tools: 6 (send_and_receive, upload_file, reset_esp32, "
-          f"read_serial, monitor_serial, diagnose_errors)", file=sys.stderr)
+    print(f"  Tools: 7 (send_and_receive, send_and_expect, upload_file, "
+          f"reset_esp32, read_serial, monitor_serial, diagnose_errors)", file=sys.stderr)
     mcp.run(transport="stdio")

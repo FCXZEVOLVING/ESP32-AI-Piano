@@ -14,8 +14,10 @@ class Button:
     DEBOUNCE_MS = 30
     LONG_PRESS_MS = 800
 
-    def __init__(self, pin, name=""):
-        self._pin = Pin(pin, Pin.IN, Pin.PULL_UP)
+    def __init__(self, pin, name="", use_pull=True):
+        mode = Pin.IN
+        pull = Pin.PULL_UP if use_pull else None
+        self._pin = Pin(pin, mode, pull) if pull is not None else Pin(pin, mode)
         self._name = name or f"Pin({pin})"
         self._last_state = 1
         self._last_change = 0
@@ -73,8 +75,8 @@ class Buttons:
     DEBOUNCE_MS = 20
 
     def __init__(self):
-        self.key1 = Button(34, "KEY1")
-        self.key2 = Button(35, "KEY2")
+        self.key1 = Button(34, "KEY1", use_pull=False)   # GPIO34 输入专用脚，板载外接上拉
+        self.key2 = Button(35, "KEY2", use_pull=False)   # GPIO35 输入专用脚，板载外接上拉
         self.boot = Button(0, "BOOT")   # GPIO0，板上已有 10kΩ 上拉
         # 钢琴键状态
         self._pins = {}
