@@ -528,8 +528,50 @@ def diagnose_errors(log_text: str) -> str:
 # ══════════════════════════════════════════════════════════════════════
 
 if __name__ == "__main__":
-    print(f"ESP32-Tools MCP Server starting...", file=sys.stderr)
-    print(f"  Port: {PORT}  |  Baud: {BAUD}  |  Project: {PROJECT}", file=sys.stderr)
-    print(f"  Tools: 7 (send_and_receive, send_and_expect, upload_file, "
-          f"reset_esp32, read_serial, monitor_serial, diagnose_errors)", file=sys.stderr)
+
+    # ── ANSI 颜色 ──
+    BLU = "\033[94m"
+    CYN = "\033[96m"
+    BLD = "\033[1m"
+    RST = "\033[0m"
+
+    # ── 工具表数据 ──
+    tools_info = [
+        ("send_and_receive",  "发送代码到 ESP32 REPL 并读取返回"),
+        ("send_and_expect",   "发送代码并验证返回值（主动测试）"),
+        ("upload_file",       "上传本地文件到 ESP32 文件系统（mpremote）"),
+        ("reset_esp32",       "硬件复位 ESP32（RTS 触发 EN 引脚）"),
+        ("read_serial",       "读取 ESP32 当前串口输出"),
+        ("monitor_serial",    "持续监控串口，支持关键词告警 + 模式触发停止"),
+        ("diagnose_errors",   "分析日志中的 12 种常见 ESP32 错误"),
+    ]
+
+    col1_w = 20
+    col2_w = 56
+    inner_w = col1_w + col2_w + 3  # 78
+
+    # ── 标题框 ──
+    title = f"{BLD}数字钢琴 v4.0{RST}"
+    title_visible = len("数字钢琴 v4.0")  # 中文 6 字符 + v4.0 4 字符 = 10 可视宽度（中文每个占 2）→ 6*2+4=16
+    pad_total = inner_w - 16
+    pad_l = pad_total // 2
+    pad_r = pad_total - pad_l
+
+    print(f"\n{BLU}╔{'═' * inner_w}╗{RST}", file=sys.stderr)
+    print(f"{BLU}║{' ' * pad_l}{BLD}数字钢琴 v4.0{RST}{BLU}{' ' * pad_r}║{RST}", file=sys.stderr)
+    print(f"{BLU}╚{'═' * inner_w}╝{RST}", file=sys.stderr)
+
+    # ── 工具表 ──
+    header = f"{BLD}  {'工具':<{col1_w}}   {'功能说明':<{col2_w}}{RST}"
+    print(f"\n{BLU}╔{'═' * inner_w}╗{RST}", file=sys.stderr)
+    print(f"{BLU}║{header}{BLU}║{RST}", file=sys.stderr)
+    print(f"{BLU}╠{'═' * inner_w}╣{RST}", file=sys.stderr)
+    for name, desc in tools_info:
+        row = f"  {CYN}{name:<{col1_w}}{RST} │ {desc:<{col2_w}}"
+        print(f"{BLU}║{row}{BLU}║{RST}", file=sys.stderr)
+    print(f"{BLU}╚{'═' * inner_w}╝{RST}", file=sys.stderr)
+
+    print(f"\n  Port: {PORT}  |  Baud: {BAUD}  |  Project: {PROJECT}", file=sys.stderr)
+    print(f"", file=sys.stderr)
+
     mcp.run(transport="stdio")

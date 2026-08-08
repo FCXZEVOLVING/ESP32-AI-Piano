@@ -35,7 +35,7 @@ class Piano:
         octave_offset = 0 if note_index < 7 else 1
         return base_freq * (2 ** (self._octave - 4 + octave_offset))
 
-    def get_name(self, note_index):
+    def get_nam(self, note_index):
         if note_index < 7:
             return NOTE_NAMES[note_index]
         return "Do'"  # 高八度 Do
