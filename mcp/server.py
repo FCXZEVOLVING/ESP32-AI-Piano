@@ -367,7 +367,7 @@ def upload_file(local_path: str, esp_path: str = "") -> str:
 
     Args:
         local_path: Path to the local file, relative to PROJECT_PATH
-                    or absolute. E.g. 'main1/main.py' or 'D:/.../main.py'.
+                    or absolute. E.g. 'firmware/main.py' or 'D:/.../main.py'.
         esp_path: Target filename on ESP32. Defaults to same filename.
 
     Returns:
@@ -381,13 +381,13 @@ def upload_file(local_path: str, esp_path: str = "") -> str:
         f = PROJECT / local_path
     if not f.exists():
         # Try searching common source dirs
-        for d in [PROJECT, PROJECT / "main1", PROJECT / "src"]:
+        for d in [PROJECT, PROJECT / "firmware", PROJECT / "src"]:
             cand = d / Path(local_path).name
             if cand.exists():
                 f = cand
                 break
         else:
-            return f"ERROR: File not found: {f}\nLooked in: {PROJECT}, {PROJECT}/main1/"
+            return f"ERROR: File not found: {f}\nLooked in: {PROJECT}, {PROJECT}/firmware/"
 
     target = esp_path if esp_path else f"/{f.name}"
     size_kb = f.stat().st_size / 1024
