@@ -123,7 +123,7 @@ class Buttons:
     def just_released(self, gpio):
         return self._just_released[gpio]
 
-    def latest_ke(self):
+    def latest_key(self):
         """返回最新按下的钢琴键 GPIO，后按的优先"""
         best = None
         for gpio in self.PIANO_GPIO:

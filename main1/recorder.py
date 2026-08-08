@@ -12,6 +12,7 @@ OCTAVE_EVENT = -1
 class Recorder:
     def __init__(self):
         self._events = []
+        self._recording = False
         self._playing = False
         self._paused = False
         self._done = False
