@@ -6,6 +6,7 @@ Single file, 6 tools, no complex module hierarchy.
 Tools:
   send_and_receive  — Send code to ESP32 REPL, read response
   send_and_expect   — Send code + verify expected output (active testing)
+  profile           — ESP32 runtime performance (memory, flash, CPU, benchmark)
   upload_file       — Upload a local file to ESP32 filesystem (mpremote)
   reset_esp32       — Hard-reset via RTS (no physical button)
   read_serial       — Read recent serial output
@@ -226,6 +227,134 @@ def send_and_expect(code: str, expected_pattern: str, wait_ms: int = 500) -> str
             f"Sent: {code[:200]}\n"
             f"Response:\n{resp if resp else '(no response)'}"
         )
+
+
+@mcp.tool()
+def profile(code: str = "") -> str:
+    """
+    Collect ESP32 runtime performance metrics.
+
+    Reports: free heap memory, flash storage usage, CPU frequency,
+    and optional code execution time. Use this to check if the
+    ESP32 is running low on memory, to benchmark a snippet, or
+    to verify system health after code changes.
+
+    Args:
+        code: Optional Python snippet to benchmark. If provided,
+              the tool measures execution time in milliseconds.
+              Leave empty for memory/storage snapshot only.
+
+    Returns:
+        Performance report with memory, storage, CPU, and timings.
+    """
+    try:
+        ser = _open_ser(timeout=0.05)
+        try:
+            ser.reset_input_buffer()
+            ser.write(b"\r\x03"); ser.flush(); time.sleep(0.2)
+            ser.write(b"\r\n"); ser.flush()
+            drain_start = time.monotonic()
+            drained = b""
+            while (time.monotonic() - drain_start) < 2.0:
+                chunk = ser.read(ser.in_waiting or 1)
+                if chunk:
+                    drained += chunk
+                    if b">>>" in drained:
+                        break
+                time.sleep(0.02)
+
+            # Collect system stats
+            stats_cmd = (
+                "import gc, os, micropython, esp32\r\n"
+                "gc.collect()\r\n"
+                "free = gc.mem_free()\r\n"
+                "alloc = gc.mem_alloc()\r\n"
+                "total = free + alloc\r\n"
+                "print(f'MEM:{free},{alloc},{total}')\r\n"
+                "try:\r\n"
+                "    s = os.statvfs('/')\r\n"
+                "    bs,bf,bt = s[0],s[1]*s[0],s[2]*s[0]\r\n"
+                "    print(f'FLASH:{bt},{bf},{bt-bf}')\r\n"
+                "except:\r\n"
+                "    print('FLASH:N/A')\r\n"
+                "try:\r\n"
+                "    f = esp32.raw_temperature()\r\n"
+                "    print(f'TEMP:{f}F')\r\n"
+                "except:\r\n"
+                "    print('TEMP:N/A')\r\n"
+                "try:\r\n"
+                "    print(f'FREQ:{machine.freq()//1000000}MHz')\r\n"
+                "except:\r\n"
+                "    print('FREQ:N/A')\r\n"
+                "try:\r\n"
+                "    print(f'FLASH_SIZE:{esp32.flash_size()//1024//1024}MB')\r\n"
+                "except:\r\n"
+                "    print('FLASH_SIZE:N/A')\r\n"
+            )
+            ser.write(stats_cmd.encode()); ser.flush()
+            time.sleep(2.0)
+            stats_resp = _read_lines(ser, max_lines=30, timeout=4.0)
+
+            bench_result = ""
+            if code:
+                ser.write(b"\r\n"); ser.flush(); time.sleep(0.2)
+                bench_cmd = (
+                    "import time\r\n"
+                    "t0 = time.ticks_us()\r\n"
+                    + code.rstrip() + "\r\n"
+                    "t1 = time.ticks_us()\r\n"
+                    "print(f'BENCH:{time.ticks_diff(t1,t0)}us')\r\n"
+                )
+                ser.write(bench_cmd.encode()); ser.flush()
+                time.sleep(1.5)
+                bench_result = _read_lines(ser, max_lines=30, timeout=4.0)
+        finally:
+            ser.close()
+    except Exception as e:
+        return json.dumps({"error": str(e), "available_ports": _find_port()})
+
+    # Parse results
+    report = []
+    for line in stats_resp.split("\n"):
+        line = line.strip()
+        if line.startswith("MEM:"):
+            parts = line[4:].split(",")
+            if len(parts) == 3:
+                free_kb = int(parts[0]) / 1024
+                total_kb = int(parts[2]) / 1024
+                pct = free_kb / total_kb * 100 if total_kb > 0 else 0
+                report.append(f"  Heap: {free_kb:.0f}KB free / {total_kb:.0f}KB total ({pct:.0f}% available)")
+        elif line.startswith("FLASH:"):
+            parts = line[6:].split(",")
+            if len(parts) == 3:
+                total_kb = int(parts[0]) / 1024 if parts[0] != 'N/A' else 0
+                free_kb = int(parts[2]) / 1024 if len(parts) > 2 and parts[2] != 'N/A' else 0
+                report.append(f"  Flash: {free_kb:.0f}KB free / {total_kb:.0f}KB total")
+        elif line.startswith("FREQ:"):
+            report.append(f"  CPU: {line[5:]}")
+        elif line.startswith("FLASH_SIZE:"):
+            report.append(f"  Chip Flash: {line[11:]}")
+        elif line.startswith("TEMP:"):
+            report.append(f"  Temperature: {line[5:]}")
+
+    for line in bench_result.split("\n"):
+        line = line.strip()
+        if line.startswith("BENCH:"):
+            us = int(line[6:].replace("us", ""))
+            if us >= 1000000:
+                report.append(f"  Benchmark: {us/1000000:.2f}s")
+            elif us >= 1000:
+                report.append(f"  Benchmark: {us/1000:.1f}ms")
+            else:
+                report.append(f"  Benchmark: {us}µs")
+
+    if not report:
+        return f"Profile failed:\n{stats_resp}\n{bench_result}"
+
+    header = "══ ESP32 Performance Profile ══"
+    if code:
+        header += f"\n  Code: {code[:80]}"
+    return header + "\n" + "\n".join(report) + "\n"
 
 
 @mcp.tool()
@@ -539,6 +668,7 @@ if __name__ == "__main__":
     tools_info = [
         ("send_and_receive",  "发送代码到 ESP32 REPL 并读取返回"),
         ("send_and_expect",   "发送代码并验证返回值（主动测试）"),
+        ("profile",           "ESP32 性能分析（内存、存储、CPU、代码基准测试）"),
         ("upload_file",       "上传本地文件到 ESP32 文件系统（mpremote）"),
         ("reset_esp32",       "硬件复位 ESP32（RTS 触发 EN 引脚）"),
         ("read_serial",       "读取 ESP32 当前串口输出"),
